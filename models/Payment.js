@@ -82,6 +82,16 @@ const Payment = sequelize.define(
       allowNull: true,
     },
 
+    // 🆕 Delivery assignment
+    delivery_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    delivery_ids: {
+      type: DataTypes.JSON,
+      allowNull: true,
+    },
+
     // 🆕 QR Code
     qr_code: {
       type: DataTypes.TEXT, // base64 data URLs can be long
