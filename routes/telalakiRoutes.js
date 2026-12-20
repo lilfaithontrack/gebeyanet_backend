@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 // Controllers
 const apiController = require('../controllers/telalakiController.js');
+const { verifyUser } = require('../middlewares/verifyUser.js');
 
 const router = express.Router();
 
@@ -89,6 +90,9 @@ router.post('/auth/register/sender', apiController.registerSender);
 router.post('/auth/login/sender', apiController.loginSender);
 router.post('/auth/register/driver', apiController.registerDriver);
 router.post('/auth/login/driver', apiController.loginDriver);
+// Transparently reuse the logged-in Gebya Net app account for Telalaki —
+// no separate sender login/registration screen needed inside the app.
+router.post('/auth/sender/from-app-user', verifyUser, apiController.getOrCreateSenderForAppUser);
 router.get('/notifications/my', apiController.getMyNotifications); // protect middleware can be added later
 
 // Driver Routes
@@ -100,6 +104,12 @@ router.post(
     uploadPaymentProof.single('payment_proof_file'),
     apiController.createDeliveryRequest
 );
+
+// Sender-facing CRUD for their own delivery requests
+router.get('/deliveries/my/:senderId', apiController.getMyDeliveryRequests);
+router.get('/deliveries/:id', apiController.getDeliveryRequestById);
+router.put('/deliveries/:id', apiController.updateMyDeliveryRequest);
+router.delete('/deliveries/:id', apiController.cancelMyDeliveryRequest);
 
 router.post('/deliveries/accept', apiController.driverAcceptRequest);
 router.post('/delivery/accept', apiController.shuferAcceptRequest);

@@ -52,9 +52,10 @@ const registerUser = async (req, res) => {
       if (!VALID_SELLER_LEVELS.includes(seller_level)) {
         return res.status(400).json({ success: false, message: 'Valid seller_level is required: importer, exporter, or reseller.' });
       }
-      // Importers and exporters require a license file
-      if (['importer', 'exporter'].includes(seller_level) && !req.files?.license_file?.[0]) {
-        return res.status(400).json({ success: false, message: 'License file is required for importers and exporters.' });
+      // Resellers (shop sellers) and exporters require a license file.
+      // Importers/distributors are exempt.
+      if (['reseller', 'exporter'].includes(seller_level) && !req.files?.license_file?.[0]) {
+        return res.status(400).json({ success: false, message: 'License file is required for resellers and exporters.' });
       }
     }
 
@@ -446,9 +447,10 @@ const upgradeToSeller = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Valid seller_level is required: importer, exporter, or reseller.' });
     }
 
-    // Importers and exporters require a license file
-    if (['importer', 'exporter'].includes(seller_level) && !req.files?.license_file?.[0]) {
-      return res.status(400).json({ success: false, message: 'License file is required for importers and exporters.' });
+    // Resellers (shop sellers) and exporters require a license file.
+    // Importers/distributors are exempt.
+    if (['reseller', 'exporter'].includes(seller_level) && !req.files?.license_file?.[0]) {
+      return res.status(400).json({ success: false, message: 'License file is required for resellers and exporters.' });
     }
 
     const user = await User.findByPk(req.user.id);
@@ -461,7 +463,7 @@ const upgradeToSeller = async (req, res) => {
     const updates = {
       role: 'seller',
       seller_level,
-      status: ['importer', 'exporter'].includes(seller_level) ? 'pending' : 'active',
+      status: ['reseller', 'exporter'].includes(seller_level) ? 'pending' : 'active',
     };
 
     if (req.files?.license_file?.[0]) {

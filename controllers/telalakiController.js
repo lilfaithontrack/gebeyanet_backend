@@ -187,6 +187,50 @@ const loginSender = async (req, res) => {
     }
 };
 
+// Transparently get-or-create a Sender for the currently logged-in Gebya Net
+// app user (req.user, set by the verifyUser middleware), so Telalaki never
+// needs its own separate login/registration screen inside the app.
+const getOrCreateSenderForAppUser = async (req, res) => {
+    try {
+        const appUser = req.user;
+        if (!appUser.phone) {
+            return sendErrorResponse(res, 400, 'Please add a phone number to your profile before using Telalaki delivery.');
+        }
+        if (!/^09\d{8}$/.test(appUser.phone)) {
+            return sendErrorResponse(res, 400, 'Your profile phone number must be in the 09XXXXXXXX format to use Telalaki delivery.');
+        }
+
+        let sender = await Sender.findOne({ where: { phone: appUser.phone } });
+
+        if (!sender) {
+            // Generate a random internal PIN — the app user never sees or enters
+            // it, since this endpoint issues the Telalaki token directly.
+            const randomPin = String(Math.floor(1000 + Math.random() * 9000));
+            const hashedPin = await bcrypt.hash(randomPin, SALT_ROUNDS);
+            sender = await Sender.create({
+                full_name: appUser.full_name,
+                phone: appUser.phone,
+                pin: hashedPin,
+            });
+        }
+
+        if (!JWT_SECRET) {
+            console.error('FATAL ERROR: JWT_SECRET is not defined!');
+            return sendErrorResponse(res, 500, 'Failed due to server configuration error.');
+        }
+
+        const payload = { id: sender.id, phone: sender.phone, type: 'sender' };
+        const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '1d' });
+        const senderData = { ...sender.toJSON() };
+        delete senderData.pin;
+
+        res.status(200).json({ message: 'Sender session ready.', accessToken, sender: senderData });
+    } catch (error) {
+        console.error('getOrCreateSenderForAppUser Error:', error);
+        sendErrorResponse(res, 500, 'Failed to prepare Telalaki session.', error);
+    }
+};
+
 const registerDriver = async (req, res) => {
     const {
         sender_full_name, sender_phone, sender_pin,
@@ -630,6 +674,93 @@ const createDeliveryRequest = async (req, res) => {
 };
 
 
+
+// ─── Sender-facing CRUD for their own delivery requests ───
+
+// Read: list a sender's delivery requests (newest first)
+const getMyDeliveryRequests = async (req, res) => {
+    try {
+        const senderId = parseInt(req.params.senderId, 10);
+        if (!Number.isInteger(senderId) || senderId <= 0) {
+            return sendErrorResponse(res, 400, 'Valid senderId is required.');
+        }
+        const requests = await DeliveryRequest.findAll({
+            where: { sender_id: senderId },
+            order: [['createdAt', 'DESC']],
+        });
+        res.status(200).json({ message: 'Delivery requests retrieved.', data: requests });
+    } catch (error) {
+        sendErrorResponse(res, 500, 'Failed to retrieve delivery requests.', error);
+    }
+};
+
+// Read: a single delivery request, scoped to its owning sender
+const getDeliveryRequestById = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const senderId = parseInt(req.query.senderId, 10);
+        const request = await DeliveryRequest.findByPk(id);
+        if (!request) return sendErrorResponse(res, 404, 'Delivery request not found.');
+        if (Number.isInteger(senderId) && request.sender_id !== senderId) {
+            return sendErrorResponse(res, 403, 'This delivery request does not belong to you.');
+        }
+        res.status(200).json({ message: 'Delivery request retrieved.', data: request });
+    } catch (error) {
+        sendErrorResponse(res, 500, 'Failed to retrieve delivery request.', error);
+    }
+};
+
+// Update: a sender may only edit receiver details while no driver has been assigned yet
+const updateMyDeliveryRequest = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { senderId, receiver_name, receiver_phone, weight, size, quantity } = req.body;
+        const parsedSenderId = parseInt(senderId, 10);
+
+        const request = await DeliveryRequest.findByPk(id);
+        if (!request) return sendErrorResponse(res, 404, 'Delivery request not found.');
+        if (!Number.isInteger(parsedSenderId) || request.sender_id !== parsedSenderId) {
+            return sendErrorResponse(res, 403, 'This delivery request does not belong to you.');
+        }
+        if (!['pending', 'broadcasting'].includes(request.status)) {
+            return sendErrorResponse(res, 400, `This request can no longer be edited (status: ${request.status}).`);
+        }
+
+        const updates = {};
+        if (receiver_name !== undefined) updates.receiver_name = receiver_name;
+        if (receiver_phone !== undefined) updates.receiver_phone = receiver_phone;
+        if (weight !== undefined) updates.weight = parseFloat(weight);
+        if (size !== undefined) updates.size = size;
+        if (quantity !== undefined) updates.quantity = parseInt(quantity, 10);
+
+        await request.update(updates);
+        res.status(200).json({ message: 'Delivery request updated.', data: request });
+    } catch (error) {
+        sendErrorResponse(res, 500, 'Failed to update delivery request.', error);
+    }
+};
+
+// Delete (soft): a sender may cancel their own request before a driver is assigned
+const cancelMyDeliveryRequest = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const senderId = parseInt(req.body.senderId ?? req.query.senderId, 10);
+
+        const request = await DeliveryRequest.findByPk(id);
+        if (!request) return sendErrorResponse(res, 404, 'Delivery request not found.');
+        if (!Number.isInteger(senderId) || request.sender_id !== senderId) {
+            return sendErrorResponse(res, 403, 'This delivery request does not belong to you.');
+        }
+        if (!['pending', 'broadcasting'].includes(request.status)) {
+            return sendErrorResponse(res, 400, `This request can no longer be cancelled (status: ${request.status}).`);
+        }
+
+        await request.update({ status: 'cancelled_sender' });
+        res.status(200).json({ message: 'Delivery request cancelled.', data: request });
+    } catch (error) {
+        sendErrorResponse(res, 500, 'Failed to cancel delivery request.', error);
+    }
+};
 
 const driverAcceptRequest = async (req, res) => {
     // !! INSECURE: driverId ከ body መምጣት አለበት !! (ወይም ከ authenticated user)
@@ -1541,4 +1672,4 @@ const shuferAcceptRequest = async (req, res) => {
     }
 };
 
-module.exports = { registerSender, loginSender, registerDriver, getMyNotifications, loginDriver, updateDriverLocation, createDeliveryRequest, driverAcceptRequest, updateApproval, adminApprovePayment, getAllDeliveryRequests, adminAssignDriver, adminBroadcastRequest, setOrUpdatePricing, getPricing, registerShufer, loginShufer, getMyProfile, assignDeliveryRequestToShufer, shuferAcceptRequest };
+module.exports = { registerSender, loginSender, getOrCreateSenderForAppUser, getMyDeliveryRequests, getDeliveryRequestById, updateMyDeliveryRequest, cancelMyDeliveryRequest, registerDriver, getMyNotifications, loginDriver, updateDriverLocation, createDeliveryRequest, driverAcceptRequest, updateApproval, adminApprovePayment, getAllDeliveryRequests, adminAssignDriver, adminBroadcastRequest, setOrUpdatePricing, getPricing, registerShufer, loginShufer, getMyProfile, assignDeliveryRequestToShufer, shuferAcceptRequest };

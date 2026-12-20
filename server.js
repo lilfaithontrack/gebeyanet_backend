@@ -51,6 +51,7 @@ const Shopper = require('./models/Shopper.js');
 const AssignOrder = require('./models/AssignOrder.js');
 const Notification = require('./models/Notification.js');
 const WithdrawRequest = require('./models/WithdrawRequest.js');
+const DeliveryBoyTransaction = require('./models/DeliveryBoyTransaction.js');
 
 dotenv.config();
 
@@ -227,6 +228,8 @@ Payment.belongsTo(User, { foreignKey: 'shopper_id' });
 User.hasMany(Payment, { foreignKey: 'shopper_id' });
 
 // WithdrawRequest ↔ User
+DeliveryBoyTransaction.belongsTo(DeliveryBoy, { foreignKey: 'delivery_boy_id', as: 'deliveryBoy' });
+DeliveryBoy.hasMany(DeliveryBoyTransaction, { foreignKey: 'delivery_boy_id', as: 'transactions' });
 WithdrawRequest.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
 User.hasMany(WithdrawRequest, { foreignKey: 'user_id', as: 'withdrawals' });
 

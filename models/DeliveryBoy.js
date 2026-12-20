@@ -33,6 +33,11 @@ const DeliveryBoy = sequelize.define(
         notEmpty: { msg: 'Password is required.' },
       },
     },
+    wallet_balance: {
+      type: DataTypes.FLOAT,
+      allowNull: false,
+      defaultValue: 0,
+    },
   },
   {
     tableName: 'delivery_boys',
